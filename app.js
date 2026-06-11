@@ -3609,6 +3609,7 @@ function setPictureAnswer(word) {
   setupSingleAnswerDrop(answerChip, setPictureAnswer);
   setupDraggableChips(answerZone);
   markActiveBankChip(word);
+  clearPictureReviewState();
 }
 
 function clearPictureAnswer() {
@@ -3620,6 +3621,37 @@ function clearPictureAnswer() {
   answerZone.classList.remove("has-answer");
   answerZone.innerHTML = `<span class="slot-placeholder">选择答案</span>`;
   clearActiveBankChips();
+  clearPictureReviewState();
+}
+
+function clearPictureReviewState(options = {}) {
+  const { resetFeedback = true } = options;
+  const exercise = getCurrentExercise();
+  const feedback = elements.content.querySelector(".picture-card .feedback");
+  const checkButton = elements.content.querySelector("#check-picture");
+
+  elements.content.querySelectorAll(".option-chip, .picture-answer-chip").forEach((chip) => {
+    chip.classList.remove("correct", "wrong");
+    if (chip.classList.contains("option-chip")) {
+      chip.disabled = false;
+    }
+  });
+
+  if (checkButton) {
+    checkButton.disabled = false;
+    checkButton.textContent = "检查答案";
+  }
+
+  if (
+    resetFeedback &&
+    (feedback?.classList.contains("good") || feedback?.classList.contains("bad"))
+  ) {
+    feedback.className = "feedback";
+    feedback.innerHTML = `
+      <span>中文提示：${escapeHtml(exercise.cn)}</span>
+      <span>记忆点：${escapeHtml(exercise.tip)}</span>
+    `;
+  }
 }
 
 function setBlankAnswer(word, slot = elements.content.querySelector(".blank-answer-slot")) {
@@ -4039,6 +4071,8 @@ function checkPicture() {
   const isCorrect = selected === exercise.answer;
   const feedback = elements.content.querySelector(".feedback");
 
+  clearPictureReviewState({ resetFeedback: false });
+
   if (!selected) {
     setFeedback(feedback, "bad", [
       "你还没有选择答案。",
@@ -4051,12 +4085,10 @@ function checkPicture() {
 
   elements.content.querySelectorAll(".option-chip").forEach((option) => {
     const word = option.dataset.word;
-    option.disabled = true;
     option.draggable = false;
     if (word === exercise.answer) option.classList.add("correct");
     if (!isCorrect && word === selected) option.classList.add("wrong");
   });
-  elements.content.querySelector("#check-picture").disabled = true;
   answerZone?.querySelector(".word-chip")?.classList.add(isCorrect ? "correct" : "wrong");
 
   if (isCorrect) {
