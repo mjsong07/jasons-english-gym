@@ -2127,10 +2127,11 @@ const topics = {
 };
 
 const topicOrder = Object.keys(topics);
+const defaultTopic = "arcade";
 
 const state = {
   mode: "picture",
-  topic: topicOrder[0],
+  topic: topics[defaultTopic] ? defaultTopic : topicOrder[0],
   index: 0,
   mediaVersion: 0,
   score: 0,
@@ -2151,7 +2152,12 @@ const elements = {
   next: document.querySelector("#next-button"),
   score: document.querySelector("#today-score"),
   progress: document.querySelector("#progress-bar"),
-  encouragement: document.querySelector("#encouragement")
+  encouragement: document.querySelector("#encouragement"),
+  practiceControls: document.querySelector("#practice-controls"),
+  drawerToggle: document.querySelector("#drawer-toggle"),
+  drawerSummary: document.querySelector("#drawer-summary"),
+  drawerClose: document.querySelector("#drawer-close"),
+  drawerBackdrop: document.querySelector("#drawer-backdrop")
 };
 
 const modeTitles = {
@@ -2164,6 +2170,10 @@ const blankPlaceholder = "____";
 const onlineAnalysisCache = new Map();
 const mediaPickCache = new Map();
 const lastMediaByPool = new Map();
+const mobileControlsQuery = window.matchMedia("(max-width: 600px)");
+let currentDraggedChip = null;
+let pointerDraggedChip = null;
+let suppressNextChipClick = false;
 
 function getCurrentList() {
   return topics[state.topic][state.mode];
@@ -2804,10 +2814,317 @@ function renderBlankToken(part) {
   return `
     <span class="blank-slot">
       ${before ? `<span>${escapeHtml(before)}</span>` : ""}
-      <input class="blank-input" aria-label="填空答案" autocomplete="off" />
+      <span class="blank-answer-slot answer-zone is-empty" data-word="" role="button" tabindex="0" aria-label="填空答案">
+        <span class="slot-placeholder">拖入答案</span>
+      </span>
       ${after ? `<span>${escapeHtml(after)}</span>` : ""}
     </span>
   `;
+}
+
+function renderWordChip(word, index, options = {}) {
+  const { className = "", shortcut = true, source = "bank", tokenId = "" } = options;
+  const shortcutMarkup = shortcut
+    ? `<kbd class="shortcut-badge">${index + 1}</kbd>`
+    : "";
+  const shortcutAttr = shortcut
+    ? ` aria-keyshortcuts="${index + 1}"`
+    : "";
+  const tokenAttr = tokenId
+    ? ` data-token-id="${escapeHtml(tokenId)}"`
+    : "";
+  const classes = ["word-chip", className].filter(Boolean).join(" ");
+
+  return `
+    <button class="${classes}" type="button" data-word="${escapeHtml(word)}" data-drag-source="${escapeHtml(source)}"${tokenAttr}${shortcutAttr}>
+      <span>${escapeHtml(word)}</span>
+      ${shortcutMarkup}
+    </button>
+  `;
+}
+
+function renderAnswerChip(word, className = "", options = {}) {
+  return renderWordChip(word, 0, {
+    className: ["answer-chip", className].filter(Boolean).join(" "),
+    shortcut: false,
+    source: "answer",
+    tokenId: options.tokenId || ""
+  });
+}
+
+function setupDraggableChips(root = elements.content) {
+  root.querySelectorAll(".word-chip[data-word]").forEach((chip) => {
+    if (chip.disabled || chip.dataset.dragReady === "true") return;
+    chip.dataset.dragReady = "true";
+    chip.draggable = false;
+    chip.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      const isUsedBankChip =
+        chip.closest(".word-bank") &&
+        (chip.classList.contains("used") || chip.getAttribute("aria-disabled") === "true");
+      if (isUsedBankChip) return;
+      clearPointerDragState();
+      pointerDraggedChip = {
+        element: chip,
+        word: chip.dataset.word,
+        tokenId: chip.dataset.tokenId || "",
+        source: chip.dataset.dragSource || "bank",
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        preview: null,
+        moved: false
+      };
+      chip.setPointerCapture?.(event.pointerId);
+    });
+    chip.addEventListener("dragstart", (event) => {
+      const isUsedBankChip =
+        chip.closest(".word-bank") &&
+        (chip.classList.contains("used") || chip.getAttribute("aria-disabled") === "true");
+      if (isUsedBankChip) {
+        event.preventDefault();
+        return;
+      }
+      const payload = {
+        word: chip.dataset.word,
+        tokenId: chip.dataset.tokenId || "",
+        source: chip.dataset.dragSource || "bank"
+      };
+      currentDraggedChip = {
+        element: chip,
+        ...payload
+      };
+      chip.classList.add("dragging");
+      event.dataTransfer.effectAllowed = "copyMove";
+      event.dataTransfer.setData("text/plain", chip.dataset.word);
+      event.dataTransfer.setData("application/x-word-chip", JSON.stringify(payload));
+    });
+    chip.addEventListener("dragend", () => {
+      clearCurrentDragState();
+    });
+  });
+}
+
+function setupSortableWordBank(bank) {
+  setupDraggableChips(bank);
+  bank.addEventListener("dragover", (event) => {
+    if (!currentDraggedChip?.element || !bank.contains(currentDraggedChip.element)) return;
+    event.preventDefault();
+    const reference = getDropReference(bank, event.clientX, event.clientY);
+    if (reference) {
+      bank.insertBefore(currentDraggedChip.element, reference);
+    } else {
+      bank.append(currentDraggedChip.element);
+    }
+  });
+  bank.addEventListener("drop", (event) => {
+    if (!currentDraggedChip?.element || !bank.contains(currentDraggedChip.element)) return;
+    event.preventDefault();
+    setupDraggableChips(bank);
+    clearCurrentDragState();
+  });
+}
+
+function getDropReference(container, x, y) {
+  return [...container.querySelectorAll(".word-chip:not(.dragging)")].find((chip) => {
+    const rect = chip.getBoundingClientRect();
+    const beforeRow = y < rect.top + rect.height * 0.5;
+    const sameRowBeforeChip = y <= rect.bottom && x < rect.left + rect.width * 0.5;
+    return beforeRow || sameRowBeforeChip;
+  });
+}
+
+function getDropIndex(container, x, y) {
+  const chips = [...container.querySelectorAll(".word-chip:not(.dragging)")];
+  const reference = getDropReference(container, x, y);
+  return reference ? chips.indexOf(reference) : chips.length;
+}
+
+function getDragPayload(event) {
+  const encoded = event.dataTransfer?.getData("application/x-word-chip");
+  if (encoded) {
+    try {
+      const payload = JSON.parse(encoded);
+      if (payload.word) return payload;
+    } catch (error) {
+      console.warn("Word chip drag payload failed", error);
+    }
+  }
+
+  const word = event.dataTransfer?.getData("text/plain") || currentDraggedChip?.word || "";
+  return word
+    ? {
+        word,
+        tokenId: currentDraggedChip?.tokenId || "",
+        source: currentDraggedChip?.source || ""
+      }
+    : null;
+}
+
+function setupSingleAnswerDrop(zone, onWord) {
+  zone.addEventListener("dragover", (event) => {
+    if (!currentDraggedChip?.word) return;
+    event.preventDefault();
+    zone.classList.add("is-drop-target");
+  });
+  zone.addEventListener("dragleave", (event) => {
+    if (!zone.contains(event.relatedTarget)) {
+      zone.classList.remove("is-drop-target");
+    }
+  });
+  zone.addEventListener("drop", (event) => {
+    const payload = getDragPayload(event);
+    if (!payload?.word) return;
+    event.preventDefault();
+    zone.classList.remove("is-drop-target");
+    onWord(payload.word);
+    clearCurrentDragState();
+  });
+}
+
+function clearDropHighlights() {
+  document.querySelectorAll(".is-drop-target").forEach((item) => {
+    item.classList.remove("is-drop-target");
+  });
+}
+
+function clearCurrentDragState() {
+  currentDraggedChip?.element?.classList.remove("dragging");
+  currentDraggedChip = null;
+  clearDropHighlights();
+}
+
+function createPointerDragPreview(event) {
+  if (!pointerDraggedChip || pointerDraggedChip.preview) return;
+  const source = pointerDraggedChip.element;
+  const rect = source.getBoundingClientRect();
+  const preview = source.cloneNode(true);
+
+  preview.classList.remove("dragging");
+  preview.classList.add("drag-preview");
+  preview.setAttribute("aria-hidden", "true");
+  preview.style.width = `${rect.width}px`;
+  preview.style.height = `${rect.height}px`;
+  document.body.append(preview);
+  pointerDraggedChip.preview = preview;
+  document.body.classList.add("is-pointer-dragging");
+  movePointerDragPreview(event.clientX, event.clientY);
+}
+
+function movePointerDragPreview(x, y) {
+  if (!pointerDraggedChip?.preview) return;
+  pointerDraggedChip.preview.style.transform =
+    `translate3d(${Math.round(x)}px, ${Math.round(y - 12)}px, 0) translate(-50%, -100%)`;
+}
+
+function handlePointerChipMove(event) {
+  if (!pointerDraggedChip) return;
+  if (event.pointerId !== pointerDraggedChip.pointerId) return;
+
+  const deltaX = Math.abs(event.clientX - pointerDraggedChip.startX);
+  const deltaY = Math.abs(event.clientY - pointerDraggedChip.startY);
+  if (!pointerDraggedChip.moved && deltaX + deltaY < 8) return;
+
+  event.preventDefault();
+  createPointerDragPreview(event);
+  pointerDraggedChip.moved = true;
+  pointerDraggedChip.element.classList.add("dragging");
+  movePointerDragPreview(event.clientX, event.clientY);
+  highlightPointerDropTarget(event.clientX, event.clientY);
+}
+
+function handlePointerChipUp(event) {
+  if (!pointerDraggedChip) return;
+  if (event.pointerId !== pointerDraggedChip.pointerId) return;
+
+  if (pointerDraggedChip.moved) {
+    event.preventDefault();
+    suppressNextChipClick = true;
+    handlePointerChipDrop(event.clientX, event.clientY);
+  }
+
+  clearPointerDragState();
+}
+
+function handlePointerChipDrop(x, y) {
+  const target = document.elementFromPoint(x, y);
+  if (!target || !pointerDraggedChip?.word) return false;
+
+  const blankSlot = target.closest(".blank-answer-slot");
+  if (blankSlot) {
+    setBlankAnswer(pointerDraggedChip.word, blankSlot);
+    return true;
+  }
+
+  const pictureZone = target.closest(".picture-answer-zone");
+  if (pictureZone) {
+    setPictureAnswer(pointerDraggedChip.word);
+    return true;
+  }
+
+  const chosenBox = target.closest(".chosen-words");
+  if (chosenBox) {
+    chosenBox.dispatchEvent(
+      new CustomEvent("word-drop", {
+        detail: {
+          word: pointerDraggedChip.word,
+          tokenId: pointerDraggedChip.tokenId || "",
+          x,
+          y
+        }
+      })
+    );
+    return true;
+  }
+
+  const wordBank = target.closest(".word-bank");
+  if (wordBank && wordBank.contains(pointerDraggedChip.element)) {
+    const reference = getDropReference(wordBank, x, y);
+    if (reference) {
+      wordBank.insertBefore(pointerDraggedChip.element, reference);
+    } else {
+      wordBank.append(pointerDraggedChip.element);
+    }
+    return true;
+  }
+
+  return false;
+}
+
+function highlightPointerDropTarget(x, y) {
+  clearDropHighlights();
+  const target = document.elementFromPoint(x, y);
+  const dropTarget = target?.closest?.(
+    ".blank-answer-slot, .picture-answer-zone, .chosen-words"
+  );
+  dropTarget?.classList.add("is-drop-target");
+}
+
+function clearPointerDragState() {
+  pointerDraggedChip?.preview?.remove();
+  pointerDraggedChip?.element?.classList.remove("dragging");
+  if (pointerDraggedChip?.pointerId !== undefined) {
+    try {
+      pointerDraggedChip.element.releasePointerCapture?.(pointerDraggedChip.pointerId);
+    } catch (error) {
+      // The pointer may already be released by the browser after a cancel.
+    }
+  }
+  pointerDraggedChip = null;
+  document.body.classList.remove("is-pointer-dragging");
+  clearDropHighlights();
+}
+
+function markActiveBankChip(word) {
+  elements.content.querySelectorAll(".word-bank .word-chip").forEach((chip) => {
+    chip.classList.toggle("selected", normalizeText(chip.dataset.word) === normalizeText(word));
+  });
+}
+
+function clearActiveBankChips() {
+  elements.content.querySelectorAll(".word-bank .word-chip.selected").forEach((chip) => {
+    chip.classList.remove("selected");
+  });
 }
 
 function getCurrentVisual() {
@@ -2853,6 +3170,47 @@ function updateProgress() {
   }
 }
 
+function getShortModeTitle(mode = state.mode) {
+  return (modeTitles[mode] || "").split("：")[0];
+}
+
+function updateDrawerSummary() {
+  if (!elements.drawerSummary) return;
+  const topic = topics[state.topic];
+  elements.drawerSummary.textContent = `${topic.label} · ${getShortModeTitle()}`;
+}
+
+function isControlsDrawerOpen() {
+  return document.body.classList.contains("controls-open");
+}
+
+function syncControlsDrawerAccessibility() {
+  if (!elements.practiceControls) return;
+  const shouldHideControls = mobileControlsQuery.matches && !isControlsDrawerOpen();
+  elements.practiceControls.setAttribute("aria-hidden", String(shouldHideControls));
+  elements.practiceControls.toggleAttribute("inert", shouldHideControls);
+}
+
+function setControlsDrawer(open, options = {}) {
+  const shouldOpen = Boolean(open);
+  document.body.classList.toggle("controls-open", shouldOpen);
+  if (elements.drawerBackdrop) elements.drawerBackdrop.hidden = !shouldOpen;
+  if (elements.drawerToggle) {
+    elements.drawerToggle.setAttribute("aria-expanded", String(shouldOpen));
+  }
+  syncControlsDrawerAccessibility();
+
+  if (shouldOpen) {
+    elements.drawerClose?.focus({ preventScroll: true });
+  } else if (options.restoreFocus) {
+    elements.drawerToggle?.focus({ preventScroll: true });
+  }
+}
+
+function closeControlsDrawerIfMobile() {
+  if (mobileControlsQuery.matches) setControlsDrawer(false);
+}
+
 function markAnswered() {
   const key = getAnswerKey();
   state.answeredKeys.add(key);
@@ -2881,6 +3239,7 @@ function renderLessons() {
       state.index = 0;
       refreshMedia();
       render();
+      closeControlsDrawerIfMobile();
       loadOnlineTopic(state.topic);
     });
   });
@@ -2894,6 +3253,8 @@ function render() {
     button.classList.toggle("active", button.dataset.mode === state.mode);
   });
   renderLessons();
+  updateDrawerSummary();
+  syncControlsDrawerAccessibility();
 
   if (state.mode === "picture") renderPicture();
   if (state.mode === "blank") renderBlank();
@@ -2958,29 +3319,43 @@ function renderMediaContext() {
   const visual = getCurrentVisual();
   const title = visual.shortTitle || visual.title;
   if (!title) return "";
-  return `<p class="media-context">本题素材：${escapeHtml(title)}</p>`;
+  const titleContent = visual.videoUrl
+    ? `<a class="media-context-link" href="${escapeHtml(visual.videoUrl)}" target="_blank" rel="noopener">${escapeHtml(title)}</a>`
+    : escapeHtml(title);
+  return `<p class="media-context">本题素材：${titleContent}</p>`;
+}
+
+function renderPromptDescription() {
+  const visual = getCurrentVisual();
+  if (!visual.caption) return "";
+  return `<p class="prompt-description">${escapeHtml(visual.caption)}</p>`;
 }
 
 function renderPicture() {
   const exercise = getCurrentExercise();
   const options = exercise.options
-    .map(
-      (option, index) => `
-        <button class="option-button" type="button" data-answer="${escapeHtml(option.text)}" aria-keyshortcuts="${index + 1}">
-          <span>${escapeHtml(option.text)}</span>
-          <kbd class="shortcut-badge">${index + 1}</kbd>
-        </button>
-      `
+    .map((option, index) =>
+      renderWordChip(option.text, index, {
+        className: "option-chip",
+        source: "picture"
+      })
     )
     .join("");
 
   elements.content.innerHTML = `
-    <article class="exercise-card">
+    <article class="exercise-card picture-card">
       ${renderVisual()}
       <div class="prompt-card">
-        ${renderMediaContext()}
-        <p class="question">${escapeHtml(exercise.question)}</p>
-        <div class="options-grid">${options}</div>
+        <div class="prompt-intro">
+          ${renderMediaContext()}
+          <p class="question">${escapeHtml(exercise.question)}</p>
+          ${renderPromptDescription()}
+        </div>
+        <div class="answer-zone picture-answer-zone is-empty" data-word="" role="button" tabindex="0" aria-label="已选答案">
+          <span class="slot-placeholder">选择答案</span>
+        </div>
+        <div class="word-bank option-bank">${options}</div>
+        <button class="primary-button" id="check-picture" type="button">检查答案</button>
         <p class="feedback">
           <span>中文提示：${escapeHtml(exercise.cn)}</span>
           <span>记忆点：${escapeHtml(exercise.tip)}</span>
@@ -2989,9 +3364,21 @@ function renderPicture() {
     </article>
   `;
 
-  elements.content.querySelectorAll(".option-button").forEach((button) => {
-    button.addEventListener("click", () => checkPicture(button));
+  const answerZone = elements.content.querySelector(".picture-answer-zone");
+  const optionBank = elements.content.querySelector(".option-bank");
+
+  setupSortableWordBank(optionBank);
+  setupSingleAnswerDrop(answerZone, setPictureAnswer);
+  optionBank.querySelectorAll(".word-chip").forEach((button) => {
+    button.addEventListener("click", () => setPictureAnswer(button.dataset.word));
   });
+  answerZone.addEventListener("keydown", (event) => {
+    if (event.key === "Backspace" || event.key === "Delete") {
+      event.preventDefault();
+      clearPictureAnswer();
+    }
+  });
+  elements.content.querySelector("#check-picture").addEventListener("click", checkPicture);
 }
 
 function renderBlank() {
@@ -3000,68 +3387,77 @@ function renderBlank() {
     .map((part) => renderBlankToken(part))
     .join(" ");
   const bank = exercise.bank
-    .map(
-      (item, index) =>
-        `<button class="word-chip" type="button" data-word="${escapeHtml(item.word)}" aria-keyshortcuts="${index + 1}">
-          <span>${escapeHtml(item.word)}</span>
-          <kbd class="shortcut-badge">${index + 1}</kbd>
-        </button>`
+    .map((item, index) =>
+      renderWordChip(item.word, index, {
+        source: "blank"
+      })
     )
     .join("");
 
   elements.content.innerHTML = `
-    <article class="exercise-card">
+    <article class="exercise-card blank-card">
       ${renderVisual()}
       <div class="prompt-card">
-        ${renderMediaContext()}
-        <p class="question">中文提示：${escapeHtml(exercise.cn)}</p>
-        <div class="blank-line">${sentence}</div>
+        <div class="prompt-intro">
+          ${renderMediaContext()}
+          <p class="question">中文提示：${escapeHtml(exercise.cn)}</p>
+          ${renderPromptDescription()}
+          <div class="blank-line">${sentence}</div>
+        </div>
         <div class="word-bank">${bank}</div>
         <button class="primary-button" id="check-blank" type="button">检查答案</button>
         <p class="feedback">
-          <span>选择一个词，或自己输入答案。</span>
+          <span>选择一个词块放进空格。</span>
           <span>记忆点：${escapeHtml(exercise.tip)}</span>
         </p>
       </div>
     </article>
   `;
 
-  const input = elements.content.querySelector(".blank-input");
+  const wordBank = elements.content.querySelector(".word-bank");
+  setupSortableWordBank(wordBank);
   elements.content.querySelectorAll(".word-chip").forEach((button) => {
-    button.addEventListener("click", () => {
-      input.value = button.dataset.word;
-      input.focus();
+    button.addEventListener("click", () => setBlankAnswer(button.dataset.word));
+  });
+  elements.content.querySelectorAll(".blank-answer-slot").forEach((slot) => {
+    setupSingleAnswerDrop(slot, (word) => setBlankAnswer(word, slot));
+    slot.addEventListener("keydown", (event) => {
+      if (event.key === "Backspace" || event.key === "Delete") {
+        event.preventDefault();
+        clearBlankAnswer(slot);
+      }
     });
   });
   elements.content.querySelector("#check-blank").addEventListener("click", checkBlank);
-  input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") checkBlank();
-  });
-  input.focus();
 }
 
 function renderSentence() {
   const exercise = getCurrentExercise();
-  const words = shuffle([...exercise.words])
-    .map((word, index) => `<button class="word-chip" type="button" data-word="${escapeHtml(word)}" aria-keyshortcuts="${index + 1}">
-      <span>${escapeHtml(word)}</span>
-      <kbd class="shortcut-badge">${index + 1}</kbd>
-    </button>`)
+  const shuffledWords = shuffle([...exercise.words]);
+  const words = shuffledWords
+    .map((word, index) =>
+      renderWordChip(word, index, {
+        source: "sentence",
+        tokenId: `sentence-${index}`
+      })
+    )
     .join("");
 
   elements.content.innerHTML = `
-    <article class="exercise-card">
+    <article class="exercise-card sentence-card">
       ${renderVisual()}
       <div class="prompt-card builder-zone">
-        ${renderMediaContext()}
-        <p class="question">中文提示：${escapeHtml(exercise.cn)}</p>
-        <div class="sentence-target">
-          <span>先点词组句，再自己完整输入一遍。</span>
-          <span>${escapeHtml(exercise.pattern)}</span>
+        <div class="prompt-intro">
+          ${renderMediaContext()}
+          <p class="question">中文提示：${escapeHtml(exercise.cn)}</p>
+          ${renderPromptDescription()}
+          <div class="sentence-target">
+            <span>点词块组句，拖拽调整顺序。</span>
+            <span>${escapeHtml(exercise.pattern)}</span>
+          </div>
         </div>
         <div class="word-bank">${words}</div>
-        <div class="chosen-words" aria-label="已选择单词"></div>
-        <textarea class="sentence-input" aria-label="输入你的英文句子" placeholder="Type your sentence here..."></textarea>
+        <div class="chosen-words" tabindex="0" aria-label="已选择单词"></div>
         <button class="primary-button" id="check-sentence" type="button">检查造句</button>
         <p class="feedback">
           <span>尽量先自己说出来，再看答案。</span>
@@ -3073,17 +3469,184 @@ function renderSentence() {
 
   const chosen = [];
   const chosenBox = elements.content.querySelector(".chosen-words");
-  const input = elements.content.querySelector(".sentence-input");
+  const wordBank = elements.content.querySelector(".word-bank");
 
-  elements.content.querySelectorAll(".word-chip").forEach((button) => {
+  const isAlreadyChosen = (word, tokenId) =>
+    chosen.some((item) =>
+      tokenId
+        ? item.tokenId === tokenId
+        : normalizeText(item.word) === normalizeText(word)
+    );
+
+  const updateWordBankUsage = () => {
+    const usedTokenIds = new Set(chosen.map((item) => item.tokenId).filter(Boolean));
+    wordBank.querySelectorAll(".word-chip").forEach((button) => {
+      const isUsed = usedTokenIds.has(button.dataset.tokenId);
+      button.classList.toggle("used", isUsed);
+      button.setAttribute("aria-disabled", String(isUsed));
+    });
+  };
+
+  const syncChosenFromDom = () => {
+    chosen.splice(
+      0,
+      chosen.length,
+      ...[...chosenBox.querySelectorAll(".word-chip[data-word]")].map((chip) => ({
+        word: chip.dataset.word,
+        tokenId: chip.dataset.tokenId || ""
+      }))
+    );
+    updateWordBankUsage();
+  };
+
+  const renderChosenWords = () => {
+    chosenBox.innerHTML = chosen
+      .map((item) =>
+        renderAnswerChip(item.word, "sentence-answer-chip", {
+          tokenId: item.tokenId
+        })
+      )
+      .join("");
+    chosenBox.querySelectorAll(".word-chip").forEach((button, index) => {
+      button.addEventListener("click", () => {
+        chosen.splice(index, 1);
+        renderChosenWords();
+        chosenBox.focus();
+      });
+    });
+    setupDraggableChips(chosenBox);
+    updateWordBankUsage();
+  };
+
+  const addChosenWord = (word, index = chosen.length, tokenId = "") => {
+    if (!word || isAlreadyChosen(word, tokenId)) return;
+    const nextIndex = Math.max(0, Math.min(index, chosen.length));
+    chosen.splice(nextIndex, 0, { word, tokenId });
+    renderChosenWords();
+    chosenBox.focus();
+  };
+
+  setupSortableWordBank(wordBank);
+  wordBank.querySelectorAll(".word-chip").forEach((button) => {
     button.addEventListener("click", () => {
-      chosen.push(button.dataset.word);
-      chosenBox.innerHTML = chosen.map((word) => `<span class="word-chip">${escapeHtml(word)}</span>`).join("");
-      input.value = chosen.join(" ");
-      input.focus();
+      if (button.classList.contains("used")) return;
+      addChosenWord(button.dataset.word, chosen.length, button.dataset.tokenId || "");
     });
   });
+  chosenBox.addEventListener("dragover", (event) => {
+    if (!currentDraggedChip?.word) return;
+    event.preventDefault();
+    chosenBox.classList.add("is-drop-target");
+    if (currentDraggedChip.element && chosenBox.contains(currentDraggedChip.element)) {
+      const reference = getDropReference(chosenBox, event.clientX, event.clientY);
+      if (reference) {
+        chosenBox.insertBefore(currentDraggedChip.element, reference);
+      } else {
+        chosenBox.append(currentDraggedChip.element);
+      }
+    }
+  });
+  chosenBox.addEventListener("dragleave", (event) => {
+    if (!chosenBox.contains(event.relatedTarget)) {
+      chosenBox.classList.remove("is-drop-target");
+    }
+  });
+  chosenBox.addEventListener("drop", (event) => {
+    const payload = getDragPayload(event);
+    if (!payload?.word) return;
+    event.preventDefault();
+    chosenBox.classList.remove("is-drop-target");
+
+    if (currentDraggedChip?.element && chosenBox.contains(currentDraggedChip.element)) {
+      syncChosenFromDom();
+      renderChosenWords();
+      clearCurrentDragState();
+      return;
+    }
+
+    addChosenWord(
+      payload.word,
+      getDropIndex(chosenBox, event.clientX, event.clientY),
+      payload.tokenId || ""
+    );
+    clearCurrentDragState();
+  });
+  chosenBox.addEventListener("word-drop", (event) => {
+    if (pointerDraggedChip?.element && chosenBox.contains(pointerDraggedChip.element)) {
+      const reference = getDropReference(chosenBox, event.detail.x, event.detail.y);
+      if (reference) {
+        chosenBox.insertBefore(pointerDraggedChip.element, reference);
+      } else {
+        chosenBox.append(pointerDraggedChip.element);
+      }
+      syncChosenFromDom();
+      renderChosenWords();
+      return;
+    }
+
+    addChosenWord(
+      event.detail.word,
+      getDropIndex(chosenBox, event.detail.x, event.detail.y),
+      event.detail.tokenId || ""
+    );
+  });
   elements.content.querySelector("#check-sentence").addEventListener("click", checkSentence);
+}
+
+function setPictureAnswer(word) {
+  const answerZone = elements.content.querySelector(".picture-answer-zone");
+  if (!answerZone) return;
+
+  answerZone.dataset.word = word;
+  answerZone.classList.remove("is-empty");
+  answerZone.classList.add("has-answer");
+  answerZone.innerHTML = renderAnswerChip(word, "picture-answer-chip");
+  const answerChip = answerZone.querySelector(".word-chip");
+  answerChip.addEventListener("click", (event) => {
+    event.stopPropagation();
+    clearPictureAnswer();
+  });
+  setupSingleAnswerDrop(answerChip, setPictureAnswer);
+  setupDraggableChips(answerZone);
+  markActiveBankChip(word);
+}
+
+function clearPictureAnswer() {
+  const answerZone = elements.content.querySelector(".picture-answer-zone");
+  if (!answerZone) return;
+
+  answerZone.dataset.word = "";
+  answerZone.classList.add("is-empty");
+  answerZone.classList.remove("has-answer");
+  answerZone.innerHTML = `<span class="slot-placeholder">选择答案</span>`;
+  clearActiveBankChips();
+}
+
+function setBlankAnswer(word, slot = elements.content.querySelector(".blank-answer-slot")) {
+  if (!slot) return;
+
+  slot.dataset.word = word;
+  slot.classList.remove("is-empty");
+  slot.classList.add("has-answer");
+  slot.innerHTML = renderAnswerChip(word, "blank-answer-chip");
+  const answerChip = slot.querySelector(".word-chip");
+  answerChip.addEventListener("click", (event) => {
+    event.stopPropagation();
+    clearBlankAnswer(slot);
+  });
+  setupSingleAnswerDrop(answerChip, (nextWord) => setBlankAnswer(nextWord, slot));
+  setupDraggableChips(slot);
+  markActiveBankChip(word);
+}
+
+function clearBlankAnswer(slot = elements.content.querySelector(".blank-answer-slot")) {
+  if (!slot) return;
+
+  slot.dataset.word = "";
+  slot.classList.add("is-empty");
+  slot.classList.remove("has-answer");
+  slot.innerHTML = `<span class="slot-placeholder">拖入答案</span>`;
+  clearActiveBankChips();
 }
 
 function setFeedback(feedback, kind, lines) {
@@ -3467,34 +4030,48 @@ function translatePartOfSpeech(value) {
   return map[value] || "英文单词";
 }
 
-function checkPicture(button) {
+function checkPicture() {
   const exercise = getCurrentExercise();
-  const selected = button.dataset.answer;
+  const answerZone = elements.content.querySelector(".picture-answer-zone");
+  const selected = answerZone?.dataset.word || "";
   const selectedOption = findOption(exercise, selected);
   const correctOption = findOption(exercise, exercise.answer);
   const isCorrect = selected === exercise.answer;
   const feedback = elements.content.querySelector(".feedback");
 
-  elements.content.querySelectorAll(".option-button").forEach((option) => {
-    option.disabled = true;
-    if (option.dataset.answer === exercise.answer) option.classList.add("correct");
-  });
+  if (!selected) {
+    setFeedback(feedback, "bad", [
+      "你还没有选择答案。",
+      "错误点：先根据图片和中文提示，选择一个最自然的英文表达。",
+      `正确答案：${exercise.answer}`,
+      `记忆点：${exercise.tip}`
+    ]);
+    return;
+  }
 
-  button.classList.add(isCorrect ? "correct" : "wrong");
+  elements.content.querySelectorAll(".option-chip").forEach((option) => {
+    const word = option.dataset.word;
+    option.disabled = true;
+    option.draggable = false;
+    if (word === exercise.answer) option.classList.add("correct");
+    if (!isCorrect && word === selected) option.classList.add("wrong");
+  });
+  elements.content.querySelector("#check-picture").disabled = true;
+  answerZone?.querySelector(".word-chip")?.classList.add(isCorrect ? "correct" : "wrong");
 
   if (isCorrect) {
     setFeedback(feedback, "good", [
       `答对了：${exercise.answer}`,
-      `为什么对：${correctOption.explain}`,
+      `为什么对：${correctOption?.explain || "这个表达和图片语境一致。"}`,
       `记忆点：${exercise.tip}`
     ]);
     markAnswered();
   } else {
     setFeedback(feedback, "bad", [
       `你选了：${selected}`,
-      `错误点：${selectedOption.explain}`,
+      `错误点：${selectedOption?.explain || "这个选项不适合当前图片和题目语境。"}`,
       `正确答案：${exercise.answer}`,
-      `为什么正确：${correctOption.explain}`,
+      `为什么正确：${correctOption?.explain || "正确选项和当前素材语义匹配。"}`,
       `记忆点：${exercise.tip}`
     ]);
   }
@@ -3504,9 +4081,9 @@ function checkPicture(button) {
 
 function checkBlank() {
   const exercise = getCurrentExercise();
-  const input = elements.content.querySelector(".blank-input");
+  const slot = elements.content.querySelector(".blank-answer-slot");
   const feedback = elements.content.querySelector(".feedback");
-  const typed = input.value.trim();
+  const typed = (slot?.dataset.word || "").trim();
   const isCorrect = normalizeText(typed) === normalizeText(exercise.answer);
   const selectedBankItem = findBankItem(exercise, typed);
   const correctBankItem = findBankItem(exercise, exercise.answer);
@@ -3524,7 +4101,7 @@ function checkBlank() {
     setFeedback(feedback, "good", [
       `答对了：${exercise.answer}`,
       `完整句子：${getBlankSentence(exercise)}`,
-      `为什么对：${correctBankItem.explain}`,
+      `为什么对：${correctBankItem?.explain || "这个词块符合当前句子的语义和搭配。"}`,
       `记忆点：${exercise.tip}`
     ]);
     markAnswered();
@@ -3533,7 +4110,7 @@ function checkBlank() {
       typed ? `你填了：${typed}` : "你还没有填答案。",
       `错误点：${selectedBankItem ? selectedBankItem.explain : "这个词不在当前语境里，先看中文提示和词性。"}`,
       `正确答案：${exercise.answer}`,
-      `为什么正确：${correctBankItem.explain}`,
+      `为什么正确：${correctBankItem?.explain || "正确词块能让句子语义完整。"}`,
       `完整句子：${getBlankSentence(exercise)}`,
       `记忆点：${exercise.tip}`
     ]);
@@ -3553,9 +4130,8 @@ function checkBlank() {
 
 function checkSentence() {
   const exercise = getCurrentExercise();
-  const input = elements.content.querySelector(".sentence-input");
   const feedback = elements.content.querySelector(".feedback");
-  const typed = input.value.trim();
+  const typed = getSentenceAnswerFromChosen();
   const isCorrect = normalizeText(typed) === normalizeText(exercise.answer);
 
   if (isCorrect) {
@@ -3582,6 +4158,13 @@ function checkSentence() {
   speak(exercise.answer);
 }
 
+function getSentenceAnswerFromChosen() {
+  return [...elements.content.querySelectorAll(".chosen-words .word-chip[data-word]")]
+    .map((chip) => chip.dataset.word)
+    .join(" ")
+    .trim();
+}
+
 function diagnoseSentence(typed, exercise) {
   const diff = getSentenceDiff(typed, exercise.answer);
   const lines = [
@@ -3590,7 +4173,7 @@ function diagnoseSentence(typed, exercise) {
   ];
 
   if (!typed) {
-    lines.push("错误点：造句题需要先输入完整英文句子，不能只看词块。");
+    lines.push("错误点：造句题需要先点词块组成完整英文句子。");
   } else {
     lines.push(describeMainSentenceProblem(diff));
     lines.push(...buildSentenceFixLines(diff, exercise.answer));
@@ -3620,6 +4203,7 @@ function resetExercise() {
 }
 
 function checkCurrentExercise() {
+  if (state.mode === "picture") checkPicture();
   if (state.mode === "blank") checkBlank();
   if (state.mode === "sentence") checkSentence();
 }
@@ -3646,43 +4230,38 @@ function handleKeyboardShortcut(event) {
     return;
   }
 
+  if (key === "Escape" && isControlsDrawerOpen()) {
+    event.preventDefault();
+    setControlsDrawer(false, { restoreFocus: true });
+    return;
+  }
+
   if (key === "Escape") {
     event.preventDefault();
     resetExercise();
     return;
   }
 
-  if (key === "Enter" && state.mode !== "picture") {
+  if (key === "Enter") {
     event.preventDefault();
     checkCurrentExercise();
     return;
   }
 
   if (/^[1-9]$/.test(key)) {
-    const shouldUseShortcut = !typingTarget || state.mode === "blank";
+    const shouldUseShortcut = !typingTarget || state.mode === "picture" || state.mode === "blank";
     if (shouldUseShortcut && clickShortcut(Number(key))) {
       event.preventDefault();
       return;
     }
   }
-
-  if (!typingTarget && key.length === 1 && /^[a-zA-Z']$/.test(key)) {
-    const input = state.mode === "sentence"
-      ? elements.content.querySelector(".sentence-input")
-      : elements.content.querySelector(".blank-input");
-    if (input) {
-      event.preventDefault();
-      input.focus();
-      input.value += key;
-    }
-  }
 }
 
 function clickShortcut(index) {
-  const selector =
-    state.mode === "picture" ? ".option-button:not(:disabled)" : ".word-bank .word-chip";
+  const selector = ".word-bank .word-chip:not(:disabled)";
   const target = elements.content.querySelectorAll(selector)[index - 1];
   if (!target) return false;
+  if (target.classList.contains("used")) return false;
   target.click();
   return true;
 }
@@ -3716,8 +4295,32 @@ elements.modeTabs.forEach((button) => {
     state.index = 0;
     refreshMedia();
     render();
+    closeControlsDrawerIfMobile();
   });
 });
+
+elements.drawerToggle?.addEventListener("click", () => {
+  setControlsDrawer(!isControlsDrawerOpen());
+});
+
+elements.drawerClose?.addEventListener("click", () => {
+  setControlsDrawer(false, { restoreFocus: true });
+});
+
+elements.drawerBackdrop?.addEventListener("click", () => {
+  setControlsDrawer(false, { restoreFocus: true });
+});
+
+function handleControlsViewportChange() {
+  if (!mobileControlsQuery.matches) setControlsDrawer(false);
+  syncControlsDrawerAccessibility();
+}
+
+if (mobileControlsQuery.addEventListener) {
+  mobileControlsQuery.addEventListener("change", handleControlsViewportChange);
+} else {
+  mobileControlsQuery.addListener(handleControlsViewportChange);
+}
 
 elements.speak.addEventListener("click", () => {
   const exercise = getCurrentExercise();
@@ -3731,6 +4334,21 @@ elements.onlineRefresh.addEventListener("click", () => {
 elements.next.addEventListener("click", nextExercise);
 elements.reset.addEventListener("click", resetExercise);
 document.addEventListener("keydown", handleKeyboardShortcut);
+document.addEventListener("drop", () => window.setTimeout(clearCurrentDragState, 0), true);
+document.addEventListener("mouseup", () => {
+  if (currentDraggedChip) window.setTimeout(clearCurrentDragState, 0);
+});
+document.addEventListener("pointermove", handlePointerChipMove);
+document.addEventListener("pointerup", handlePointerChipUp, true);
+document.addEventListener("pointercancel", clearPointerDragState, true);
+document.addEventListener("click", (event) => {
+  if (!suppressNextChipClick) return;
+  if (event.target.closest(".word-chip")) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+  suppressNextChipClick = false;
+}, true);
 
 render();
 loadOnlineTopic(state.topic);

@@ -9,7 +9,7 @@
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23087f7a'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='18' fill='white' font-family='Arial'%3EJ%3C/text%3E%3C/svg%3E"
     />
     <link rel="preconnect" href="https://images.unsplash.com" />
-    <link rel="stylesheet" href="./styles.css?v=no-banner-20260605" />
+    <link rel="stylesheet" href="./styles.css?v=mobile-drawer-20260611" />
   </head>
   <body>
     <main class="app-shell">
@@ -24,16 +24,33 @@
           </div>
           <p id="encouragement">先完成 3 道看图选择题，热身一下。</p>
         </div>
+        <button
+          class="drawer-toggle"
+          id="drawer-toggle"
+          type="button"
+          aria-controls="practice-controls"
+          aria-expanded="false"
+        >
+          <span>练习设置</span>
+          <strong id="drawer-summary">街机游戏 · 看图选择</strong>
+        </button>
       </section>
 
-      <nav class="mode-tabs" aria-label="练习类型">
-        <button class="tab-button active" data-mode="picture" type="button">看图选择</button>
-        <button class="tab-button" data-mode="blank" type="button">填空练习</button>
-        <button class="tab-button" data-mode="sentence" type="button">造句训练</button>
-      </nav>
+      <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
 
       <section class="practice-layout">
-        <aside class="lesson-list" id="lesson-list" aria-label="主题"></aside>
+        <section class="practice-controls" id="practice-controls" aria-label="练习设置">
+          <div class="drawer-header">
+            <strong>练习设置</strong>
+            <button class="drawer-close" id="drawer-close" type="button">关闭</button>
+          </div>
+          <nav class="mode-tabs" aria-label="练习类型">
+            <button class="tab-button active" data-mode="picture" type="button">看图选择</button>
+            <button class="tab-button" data-mode="blank" type="button">填空练习</button>
+            <button class="tab-button" data-mode="sentence" type="button">造句训练</button>
+          </nav>
+          <aside class="lesson-list" id="lesson-list" aria-label="主题"></aside>
+        </section>
 
         <section class="exercise-panel" aria-live="polite">
           <div class="exercise-header">
@@ -43,12 +60,22 @@
               <p class="online-status" id="online-status">题源：准备联网查询</p>
             </div>
             <div class="header-actions">
-              <button class="secondary-button" id="online-refresh-button" type="button">
-                联网换题
+              <button class="secondary-button" id="online-refresh-button" type="button" aria-label="联网换题">
+                <span class="action-icon" aria-hidden="true">↻</span>
+                <span class="action-label">联网换题</span>
               </button>
-              <button class="secondary-button" id="reset-button" type="button">重做本题</button>
-              <button class="primary-button" id="next-button" type="button">下一题</button>
-              <button class="ghost-button" id="speak-button" type="button">朗读</button>
+              <button class="secondary-button" id="reset-button" type="button" aria-label="重做本题">
+                <span class="action-icon" aria-hidden="true">↺</span>
+                <span class="action-label">重做本题</span>
+              </button>
+              <button class="primary-button" id="next-button" type="button" aria-label="下一题">
+                <span class="action-icon" aria-hidden="true">→</span>
+                <span class="action-label">下一题</span>
+              </button>
+              <button class="ghost-button" id="speak-button" type="button" aria-label="朗读">
+                <span class="action-icon" aria-hidden="true">♪</span>
+                <span class="action-label">朗读</span>
+              </button>
             </div>
           </div>
 
