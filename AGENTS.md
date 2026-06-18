@@ -1,6 +1,6 @@
 ## 项目背景
 
-- 这是为用户个人英语学习定制的本地静态网站，当前主要文件是 `index.html`、`styles.css`、`app.js`、`README.md`。
+- 这是为用户个人英语学习定制的 Vue 3 + Vite + Element Plus 网站，当前主要代码位于 `src/`，入口为 `index.html`、`src/main.ts`、`src/App.vue`。
 - 用户 40 岁，大专毕业，英语基础较弱，长期在广东深圳生活，从小看香港 TVB 长大，粤语很流利。
 - 用户是前端开发，当前主要做 Vue 3 前端开发，熟悉 Vue3、Element Plus、Vite、Pure Admin。
 - 用户是潮汕人，老家在广东揭阳、隆江；学习内容应保留潮汕家乡、深圳生活、粤语文化等个人连接。
@@ -79,8 +79,8 @@
 
 - 每次调整完成后默认不要主动运行测试、语法检查、`git diff --check`、启动本地服务或打开浏览器验证；用户会自行测试。
 - 只有用户明确要求“测试”“验证”“打开页面”“检查控制台”等操作时，才按需执行验证流程。
-- 如果用户明确要求验证 `app.js`，可运行 `node --check app.js`。
-- 如果用户明确要求检查代码或文档格式，可运行 `git diff --check -- app.js README.md index.html styles.css AGENTS.md`。
-- 如果用户明确要求前端视觉或交互验证，可启动本地静态服务验证页面。常用命令：`python3 -m http.server 4174 --bind 127.0.0.1`。
+- 如果用户明确要求验证构建，可运行 `npm run build`。
+- 如果用户明确要求检查代码或文档格式，可运行 `git diff --check -- README.md index.html src AGENTS.md vite.config.ts package.json`。
+- 如果用户明确要求前端视觉或交互验证，可启动 Vite 本地服务验证页面。常用命令：`npm run dev`。
 - 按用户要求验证完必须关闭本地服务，并确认端口不再监听。
 - 页面验证重点看：联网题源是否达到 30 条、题目和图片是否一致、图片是否坏图、键盘快捷键是否有效、错误反馈是否具体且中文、控制台是否有 error。

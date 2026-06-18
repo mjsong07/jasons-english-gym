@@ -1,3 +1,3 @@
 dist/
 *.tgz
-.openai
+node_modules/

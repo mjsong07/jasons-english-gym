@@ -1,4 +1,4 @@
-name: Deploy static site to GitHub Pages
+name: Deploy Vite app to GitHub Pages
 
 on:
   push:
@@ -30,16 +30,26 @@ jobs:
         with:
           enablement: true
 
-      - name: Prepare static files
-        run: |
-          mkdir _site
-          cp index.html styles.css app.js _site/
-          if [ -d public ]; then cp -R public _site/public; fi
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: _site
+          path: dist
 
       - name: Deploy to GitHub Pages
         id: deployment

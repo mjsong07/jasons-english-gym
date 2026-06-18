@@ -1,18 +1,50 @@
 # Jason's English Gym
 
-一个为个人英语学习定制的本地静态练习网站。它不是介绍页，而是打开后直接进入练习：看图选择、填空练习、造句训练、朗读、联网换题、重做本题、下一题都会围绕当前素材生成。
+一个为个人英语学习定制的 Vue 3 本地练习网站。打开后直接进入练习：看图选择、填空练习、造句训练、朗读、联网换题、重做本题、下一题都会围绕当前素材生成。
+
+## 技术栈
+
+- Vue 3
+- Vite
+- TypeScript
+- Element Plus
+- GitHub Pages
 
 ## 使用方式
 
-直接用浏览器打开 `index.html` 即可使用。
-
-如果要在手机或局域网环境里预览，也可以在项目目录启动一个本地静态服务：
+安装依赖：
 
 ```bash
-python3 -m http.server 4174 --bind 127.0.0.1
+npm install
 ```
 
-然后访问 `http://127.0.0.1:4174`。
+本地开发：
+
+```bash
+npm run dev
+```
+
+构建静态站点：
+
+```bash
+npm run build
+```
+
+本地预览构建产物：
+
+```bash
+npm run preview
+```
+
+## GitHub Pages
+
+项目已配置 `.github/workflows/pages.yml`，推送到 `main` 分支后会自动执行：
+
+1. 安装依赖。
+2. 运行 `npm run build`。
+3. 上传 `dist` 到 GitHub Pages。
+
+Vite `base` 当前配置为 `/jasons-english-gym/`，对应 GitHub 远端仓库 `mjsong07/jasons-english-gym`。
 
 ## 练习内容
 
@@ -36,19 +68,10 @@ python3 -m http.server 4174 --bind 127.0.0.1
 - 每个大分类至少保留 30 条在线素材；网络失败时回落到本地备份。
 - 每道题绑定具体素材名、图片、描述和外部资料链接，避免题目和图片不匹配。
 - 素材标题可点击，跳转到对应 Wikipedia、视频或资料来源。
-- 移动端采用左图右题目布局：`本题素材 → 描述 → 中文提示 → 填空/造句框`。
-- 词块支持点击、拖拽和键盘数字快捷选择。
+- 词块支持点击和拖拽。
 - 填空和造句错误会给中文解释，指出具体错误点、正确答案和记忆点。
 - 造句答案会结合 LanguageTool / DictionaryAPI 做联网分析；如果工具没有发现明显问题，也会提示可能是语义搭配或句型问题。
 - 支持英文朗读和本地进度记录。
-
-## 移动端交互
-
-- 顶部只保留今日目标和练习设置摘要。
-- `练习设置` 在小屏幕上变成抽屉，打开后可以切换主题和练习模式。
-- `检查答案/检查造句` 固定在底部上方，`联网换题`、`重做本题`、`下一题`、`朗读` 固定在它下面。
-- 图片默认完整显示，不裁切关键内容；横图会按自身比例收紧空隙。
-- 资料包、标签和多余说明在手机版隐藏，把空间留给题目和操作。
 
 ## 快捷键
 
@@ -62,17 +85,24 @@ python3 -m http.server 4174 --bind 127.0.0.1
 
 ```text
 .
-├── index.html      # 页面结构
-├── styles.css      # 响应式布局和交互样式
-├── app.js          # 题库、联网题源、练习渲染和交互逻辑
-├── public/         # 截图等静态资源
+├── index.html
+├── vite.config.ts
+├── src/
+│   ├── App.vue
+│   ├── main.ts
+│   ├── components/
+│   ├── composables/
+│   ├── data/
+│   ├── services/
+│   ├── styles/
+│   └── types/
+├── public/
 └── README.md
 ```
 
 ## 维护提示
 
-- 新增主题时，需要同时补充 `topics` 里的本地题型模板和 `onlineTopicSources` 的联网素材池。
+- 新增主题时，需要同时补充 `src/data/content.ts` 里的本地题型模板和联网素材池。
 - 题目里尽量使用 `{{media.shortTitle}}`，保证题目、图片、描述和资料链接来自同一素材。
 - 图片选择逻辑优先使用 Wiki 主图；主图缺失或太弱时，会从页面 File 图片列表挑选 screenshot、cover、poster、logo、character、gameplay 等更贴近主题的图。
 - 不要用长段影视台词或歌词；粤语/TVB/音乐内容只使用很短的自拟句或短句做英语转义练习。
-- 默认不需要构建步骤，修改后刷新页面即可查看效果。
